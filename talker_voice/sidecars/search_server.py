@@ -147,7 +147,7 @@ class AroundRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "passages": len(passages)}
+    return {"ok": True, "passages": len(passages), "device": DEVICE}
 
 
 @app.post("/search")

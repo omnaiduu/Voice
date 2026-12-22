@@ -54,11 +54,18 @@ def test_cut_off_reply_is_not_acted_on():
     assert p.finalize() is None
 
 
-def test_change_and_stop_only_exist_while_a_search_runs():
-    def props(ids):
-        return reply_format(ids)["json_schema"]["schema"]["properties"]
+def test_only_replies_that_make_sense_can_be_written():
+    def shapes(ids):
+        out = {}
+        for shape in reply_format(ids)["json_schema"]["schema"]["anyOf"]:
+            assert shape["required"] == list(shape["properties"])
+            out[shape["properties"]["action"]["enum"][0]] = shape["properties"]
+        return out
 
-    assert props([])["action"]["enum"] == ["CHAT", "SEARCH"]
-    assert "STOP" in props([4])["action"]["enum"] and "search" not in props([4])
-    assert props([4, 6])["search"]["enum"] == ["4", "6", "all", "none"]
-    assert list(props([4, 6])) == ["action", "search", "tone", "say", "query"]  # generation order
+    assert list(shapes([])) == ["CHAT", "SEARCH"]
+    one = shapes([4])
+    assert list(one) == ["CHAT", "SEARCH", "CHANGE", "STOP"] and "search" not in one["STOP"]
+    two = shapes([4, 6])
+    assert two["CHANGE"]["search"]["enum"] == ["4", "6"] and two["STOP"]["search"]["enum"] == ["4", "6", "all"]
+    assert list(two["CHANGE"]) == ["action", "search", "tone", "say", "query"]  # generation order
+    assert "query" not in two["CHAT"] and "query" not in two["STOP"]

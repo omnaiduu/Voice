@@ -5,7 +5,7 @@ import os
 ASR_PORT = 8101
 TTS_PORT = 8102  # Kokoro
 QWEN_TTS_PORT = 8103
-SEARCH_PORT = 8104  # Wikipedia search for the thinker
+SEARCH_PORT = int(os.environ.get("SEARCH_PORT", "8104"))  # Wikipedia search for the thinker
 
 # Talker models served by vLLM (each in its own process/port on the same GPU).
 # gpu_gib = GPU memory budget for that vLLM server (weights + KV cache + overhead).

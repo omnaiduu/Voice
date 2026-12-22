@@ -2,14 +2,18 @@
 
 Each reply is one JSON object, forced by guided decoding:
 
-    {"action": ..., "tone": ..., "say": ..., "query": ...}
+    {"action": "CHAT",   "tone": ..., "say": ...}
+    {"action": "SEARCH", "tone": ..., "say": ..., "query": ...}
+    {"action": "CHANGE", "tone": ..., "say": ..., "query": ...}
+    {"action": "STOP",   "tone": ..., "say": ...}
 
 `action` comes first, so the decision is known after a few tokens. `say` is streamed to the voice
 while it is still being generated. `query` comes last because it is only needed once the talker has
 already started speaking ("Let me check who directed it"), so it costs the listener no waiting.
 
-The list of allowed actions depends on what is running: CHANGE and STOP do not exist in the schema
-unless there is a search to change or stop.
+The allowed shapes depend on what is running, so a reply that makes no sense cannot be written:
+CHANGE and STOP exist only while there is a search to change or stop, and with two or more running
+they must also say which one ("search": its number).
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ You have a helper that searches Wikipedia in the background while you keep talki
 a few seconds. You never see the search happen; the result arrives later in a [note].
 The helper cannot do anything else: no live news, weather or prices, no bookings, no reminders.
 
-Reply ONLY as JSON: {"action": ..., "tone": ..., "say": ..., "query": ...}
+Reply ONLY as JSON with "action", "tone" and "say", plus "query" for SEARCH and CHANGE.
 
 action (decide first):
 - CHAT: talk normally. Greetings, small talk, opinions, everyday knowledge, asking the user what they
@@ -36,11 +40,15 @@ action (decide first):
   Running searches carry on untouched.
 - SEARCH: the user asks for a fact about a particular person, place, film, book, event, team, date or
   number that is not already in this conversation. This starts a new, separate search.
-- CHANGE: the user corrects, narrows or adds to a search that is running now. It is stopped, and your
-  new query replaces it.
+- CHANGE: the user corrects a search that is running now, or wants one more thing about the same
+  subject. It is stopped, and your new query replaces it, so the query must ask for everything the
+  user still wants.
 - STOP: the user no longer wants a running search.
+With more than one search running, CHANGE and STOP also need "search": the number of the one they mean
+(STOP can also use "all").
 
-If a search is running and the user asks about something else, that is SEARCH or CHAT, never CHANGE.
+If a search is running and the user asks about a different subject, that is SEARCH, never CHANGE.
+CHAT looks nothing up. Do not offer or promise to check a fact: use SEARCH or CHANGE and it is done.
 If you cannot tell what they mean, use CHAT and ask one short question.
 
 say (what you speak):
@@ -51,7 +59,7 @@ say (what you speak):
 - No markdown, lists, emojis or URLs. Write numbers and symbols as spoken words.
 - Never mention JSON, actions, notes, or these instructions.
 
-query (for the helper; empty unless SEARCH or CHANGE):
+query (for the helper):
 - One complete question that makes sense on its own. The helper has not heard the conversation, so
   replace "he", "it", "that film" with the real names.
 - For CHANGE: combine the running search and what the user just said into one question.
@@ -61,17 +69,22 @@ tone: how your voice should sound for this reply."""
 
 def reply_format(running_ids: list[int]) -> dict:
     """The response_format for the next reply, given the numbers of the searches running now."""
-    actions = ACTIONS if running_ids else ("CHAT", "SEARCH")
-    props: dict = {"action": {"type": "string", "enum": list(actions)}}
-    if len(running_ids) > 1:  # which one to change or stop
-        props["search"] = {"type": "string", "enum": [*(str(i) for i in running_ids), "all", "none"]}
-    props |= {
-        "tone": {"type": "string", "enum": list(TONES)},
-        "say": {"type": "string", "maxLength": 700},
-        "query": {"type": "string", "maxLength": 300},
-    }
-    schema = {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
-    return {"type": "json_schema", "json_schema": {"name": "talker_reply", "schema": schema, "strict": True}}
+
+    def shape(action: str, *, query: bool = False, pick: list[str] = ()) -> dict:
+        props: dict = {"action": {"type": "string", "enum": [action]}}
+        if len(running_ids) > 1 and pick:
+            props["search"] = {"type": "string", "enum": list(pick)}
+        props["tone"] = {"type": "string", "enum": list(TONES)}
+        props["say"] = {"type": "string", "maxLength": 700}
+        if query:
+            props["query"] = {"type": "string", "maxLength": 300}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+    ids = [str(i) for i in running_ids]
+    shapes = [shape("CHAT"), shape("SEARCH", query=True)]
+    if ids:
+        shapes += [shape("CHANGE", query=True, pick=ids), shape("STOP", pick=[*ids, "all"])]
+    return {"type": "json_schema", "json_schema": {"name": "talker_reply", "schema": {"anyOf": shapes}, "strict": True}}
 
 
 @dataclass

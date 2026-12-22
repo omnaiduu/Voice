@@ -209,6 +209,7 @@ function onSearch(m) {
     c.querySelector(".a").textContent = m.answer;
     c.querySelector(".src").textContent = (m.quote ? `“${m.quote}” ` : "") + (m.source ? `Wikipedia: ${m.source}` : "");
   }
+  $("log").scrollTop = 1e9;
 }
 function onSearchStep(m) {
   const c = cards[m.id]; if (!c) return;

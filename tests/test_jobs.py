@@ -132,7 +132,7 @@ def test_result_goes_before_what_the_user_just_said():
         assert messages[-1]["content"].endswith("I'm so hungry")
         assert "Tell the user now" in messages[-1]["content"]
         assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
-        assert fmt["json_schema"]["schema"]["properties"]["action"]["enum"] == ["CHAT", "SEARCH"]
+        assert len(fmt["json_schema"]["schema"]["anyOf"]) == 2  # nothing is running: only CHAT and SEARCH
 
     asyncio.run(run())
 

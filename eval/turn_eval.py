@@ -68,11 +68,12 @@ async def main():
     ap.add_argument("model", nargs="?", help="model name; leave out for the deployed app")
     ap.add_argument("--talker", default="gemma-4-e4b", help="which talker to test on the deployed app")
     ap.add_argument("--only", help="run only cases expecting this action")
+    ap.add_argument("--cases", default="turn_cases.jsonl", help="turn_cases_heldout.jsonl was never used to adjust the prompt")
     ap.add_argument("--every", type=int, default=1, help="run every Nth case, for a quick look")
     ap.add_argument("--parallel", type=int, default=1)
     ap.add_argument("--out", help="write every reply to this file")
     args = ap.parse_args()
-    cases = [json.loads(x) for x in (Path(__file__).parent / "turn_cases.jsonl").read_text().splitlines()]
+    cases = [json.loads(x) for x in (Path(__file__).parent / args.cases).read_text().splitlines()]
     cases = [c for c in cases if args.only in (None, c["expect"])][:: args.every]
 
     gate = asyncio.Semaphore(args.parallel)

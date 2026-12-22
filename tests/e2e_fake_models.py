@@ -43,10 +43,10 @@ TURNS = {
                                 "query": "Who directed Inception?"},
     "Actually, I meant Jaws.": {"action": "CHANGE", "tone": "calm", "say": "Sure, Jaws instead.",
                                 "query": "Who directed Jaws?"},
-    "Tell me a story meanwhile.": {"action": "CHAT", "tone": "playful", "say": STORY, "query": ""},
-    "Haha, okay, stop there.": {"action": "CHAT", "tone": "playful", "say": "Okay!", "query": ""},
+    "Tell me a story meanwhile.": {"action": "CHAT", "tone": "playful", "say": STORY},
+    "Haha, okay, stop there.": {"action": "CHAT", "tone": "playful", "say": "Okay!"},
 }
-RESULT = {"action": "CHAT", "tone": "cheerful", "say": "Found it. Jaws was directed by Steven Spielberg.", "query": ""}
+RESULT = {"action": "CHAT", "tone": "cheerful", "say": "Found it. Jaws was directed by Steven Spielberg."}
 PASSAGE = {"idx": 0, "id": "c0", "title": "Jaws (film)", "section": "",
            "text": "Jaws is a 1975 film directed by Steven Spielberg."}
 
@@ -88,7 +88,8 @@ async def fake_vllm(req):
             out = {"quote": PASSAGE["text"], "answer": "Steven Spielberg"}
         return web.json_response({"choices": [{"message": {"role": "assistant", "content": json.dumps(out)}}]})
 
-    allowed = body["response_format"]["json_schema"]["schema"]["properties"]["action"]["enum"]
+    shapes = body["response_format"]["json_schema"]["schema"]["anyOf"]
+    allowed = [s["properties"]["action"]["enum"][0] for s in shapes]
     talker_calls.append((time.time(), body["messages"], allowed))
     reply = RESULT if "Tell the user now" in last else next((r for t, r in TURNS.items() if last.endswith(t)), None)
     if reply is None or reply["action"] not in allowed:

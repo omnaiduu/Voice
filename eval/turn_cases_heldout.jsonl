@@ -1,0 +1,28 @@
+{"expect": "CHAT", "user": "Good evening!"}
+{"expect": "CHAT", "user": "Can you remind me to call mum at six?"}
+{"expect": "CHAT", "user": "I had a long day at work."}
+{"expect": "SEARCH", "user": "What is the capital of Terekeka State?", "query_has": ["terekeka"]}
+{"expect": "SEARCH", "user": "Tell me who painted Uros Predic's teacher's portrait... actually just when Uros Predic was born.", "query_has": ["predi"]}
+{"expect": "CHAT", "user": "No hurry.", "running": ["Who wrote the novel Dracula?"], "history": ["Who wrote Dracula?", "Let me check who wrote it."]}
+{"expect": "CHAT", "user": "I tried reading it once and got scared.", "running": ["Who wrote the novel Dracula?"], "history": ["Who wrote Dracula?", "Let me check who wrote it."]}
+{"expect": "CHAT", "user": "It's raining here, by the way.", "running": ["What is the population of Cambodia?"], "history": ["What's the population of Cambodia?", "Let me look that up."]}
+{"expect": "CHAT", "user": "Can you hear me okay?", "running": ["How long is the Danube river?"], "history": ["How long is the Danube?", "I'll check how long it is."]}
+{"expect": "CHANGE", "user": "Sorry, I meant Frankenstein.", "running": ["Who wrote the novel Dracula?"], "history": ["Who wrote Dracula?", "Let me check who wrote it."], "query_has": ["frankenstein"], "query_lacks": ["dracula"]}
+{"expect": "CHANGE", "user": "And what year was it published?", "running": ["Who wrote the novel Dracula?"], "history": ["Who wrote Dracula?", "Let me check who wrote it."], "query_has": ["dracula", "year|when|publish"]}
+{"expect": "CHANGE", "user": "No, Laos, not Cambodia.", "running": ["What is the population of Cambodia?"], "history": ["What's the population of Cambodia?", "Let me look that up."], "query_has": ["laos"]}
+{"expect": "CHANGE", "user": "And the area too, please.", "running": ["What is the population of Cambodia?"], "history": ["What's the population of Cambodia?", "Let me look that up."], "query_has": ["cambodia", "area"]}
+{"expect": "CHANGE", "user": "And which countries does it flow through?", "running": ["How long is the Danube river?"], "history": ["How long is the Danube?", "I'll check how long it is."], "query_has": ["danube", "countr"]}
+{"expect": "CHANGE", "user": "Oops, I said Danube but I wanted the Rhine.", "running": ["How long is the Danube river?"], "history": ["How long is the Danube?", "I'll check how long it is."], "query_has": ["rhine"]}
+{"expect": "CHANGE", "user": "I mean when it became its own company, not when it started.", "running": ["When did Australia Post start?"], "history": ["When did Australia Post start?", "Let me find out when it started."], "query_has": ["australia post"]}
+{"expect": "CHANGE", "user": "And who runs it now?", "running": ["When did Australia Post start?"], "history": ["When did Australia Post start?", "Let me find out when it started."], "query_has": ["australia post", "who|runs|ceo|head"]}
+{"expect": "SEARCH", "user": "Separate thing, who invented the caisson?", "running": ["Who wrote the novel Dracula?"], "history": ["Who wrote Dracula?", "Let me check who wrote it."], "query_has": ["caisson"], "query_lacks": ["dracula"]}
+{"expect": "SEARCH", "user": "Could you also look up what year the Rigveda was composed?", "running": ["What is the population of Cambodia?"], "history": ["What's the population of Cambodia?", "Let me look that up."], "query_has": ["rigveda"], "query_lacks": ["cambodia"]}
+{"expect": "SEARCH", "user": "Oh and when was FIFA founded?", "running": ["How long is the Danube river?"], "history": ["How long is the Danube?", "I'll check how long it is."], "query_has": ["fifa"], "query_lacks": ["danube"]}
+{"expect": "SEARCH", "user": "Different question, how old is Nat Holman?", "running": ["When did Australia Post start?"], "history": ["When did Australia Post start?", "Let me find out when it started."], "query_has": ["holman"], "query_lacks": ["australia"]}
+{"expect": "STOP", "user": "It's fine, leave it.", "running": ["Who wrote the novel Dracula?"], "history": ["Who wrote Dracula?", "Let me check who wrote it."]}
+{"expect": "STOP", "user": "Oh wait, I remember the answer now. No need.", "running": ["What is the population of Cambodia?"], "history": ["What's the population of Cambodia?", "Let me look that up."]}
+{"expect": "STOP", "user": "Stop searching.", "running": ["How long is the Danube river?"], "history": ["How long is the Danube?", "I'll check how long it is."]}
+{"expect": "STOP", "user": "Drop the river one.", "running": ["Who wrote the novel Dracula?", "How long is the Danube river?"], "history": ["Who wrote Dracula?", "Let me check who wrote it.", "And how long is the Danube?", "Sure, I'll check that too."], "search": "2"}
+{"expect": "STOP", "user": "Cancel everything.", "running": ["Who wrote the novel Dracula?", "How long is the Danube river?"], "history": ["Who wrote Dracula?", "Let me check who wrote it.", "And how long is the Danube?", "Sure, I'll check that too."], "search": "all"}
+{"expect": "CHANGE", "user": "For the book, when did it come out as well?", "running": ["Who wrote the novel Dracula?", "How long is the Danube river?"], "history": ["Who wrote Dracula?", "Let me check who wrote it.", "And how long is the Danube?", "Sure, I'll check that too."], "query_has": ["dracula"], "query_lacks": ["danube"], "search": "1"}
+{"expect": "CHANGE", "user": "Actually make it the Volga.", "running": ["Who wrote the novel Dracula?", "How long is the Danube river?"], "history": ["Who wrote Dracula?", "Let me check who wrote it.", "And how long is the Danube?", "Sure, I'll check that too."], "query_has": ["volga"], "query_lacks": ["dracula"], "search": "2"}
