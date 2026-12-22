@@ -7,12 +7,13 @@ Inside the container (all on localhost, no network hops between models):
   - Silero VAD + Smart Turn v3 (end-of-turn), CPU
   - Parakeet TDT 0.6B v3 (STT)                      -> venv /opt/asr
   - Kokoro 82M (TTS)                                -> venv /opt/tts
-  - vLLM: Gemma 4 E2B and Gemma 4 E4B talkers       -> venv /opt/vllm
+  - Wikipedia search for the thinker (LanceDB)      -> venv /opt/search
+  - vLLM: Gemma 4 talkers; the biggest one also does the thinking -> venv /opt/vllm
 
 Deploy-time knobs (environment variables on YOUR machine when you run deploy):
   VOICE_REGION   default "ap-south" (Mumbai). Comma list allowed, e.g. "ap-south,ap".
   VOICE_GPU      default "L40S,A100-80GB" (48 GB+ needed for both talkers; first available wins).
-  TALKERS        default "gemma-4-e2b,gemma-4-e4b". Use "gemma-4-e2b" with VOICE_GPU=L4 to save money.
+  TALKERS        default "gemma-4-e2b,gemma-4-e4b". Use "gemma-4-e4b-4bit" with VOICE_GPU=L4 to save money.
   HF_TOKEN       optional, only if Hugging Face asks for auth when downloading models.
 """
 
@@ -26,6 +27,9 @@ GPU = [g.strip() for g in os.environ.get("VOICE_GPU", "L40S,A100-80GB").split(",
 TALKERS = os.environ.get("TALKERS", "gemma-4-e2b,gemma-4-e4b")
 # Route the HTTP signalling through Mumbai too (only valid on first deploy of the app).
 ROUTING_REGION = os.environ.get("VOICE_ROUTING_REGION", "ap-south")
+
+# The Wikipedia passages and their embeddings, pinned to one commit of the RAG project.
+RAG_DATA = "https://raw.githubusercontent.com/omnaiduu/RAG/02a00054ba519f13fde3e2830aca2849ab11ecd3/data"
 
 PY = "/usr/local/bin/python"
 
@@ -52,6 +56,14 @@ image = (
         "uv pip install --python /opt/tts/bin/python "
         "'en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/"
         "en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'",
+    )
+    .run_commands(
+        f"uv venv /opt/search --python {PY}",
+        "uv pip install --python /opt/search/bin/python 'lancedb==0.42.1' 'sentence-transformers==6.3.0' "
+        "pyarrow 'fastapi==0.115.12' 'uvicorn[standard]' hf_transfer",
+        "mkdir -p /opt/search-data",
+        f"curl -fsSL -o /opt/search-data/corpus.jsonl.gz {RAG_DATA}/corpus.jsonl.gz",
+        f"curl -fsSL -o /opt/search-data/emb_bge_small_f16.npy {RAG_DATA}/emb_bge_small_f16.npy",
     )
     # The bot itself (Pipecat) lives in the main Python.
     .uv_pip_install(
@@ -156,6 +168,7 @@ def smoke():
     checks = {
         "asr (NeMo)": ["/opt/asr/bin/python", "-c", "import nemo.collections.asr, numpy; print('nemo ok, numpy', numpy.__version__)"],
         "tts (Kokoro)": ["/opt/tts/bin/python", "-c", "from kokoro import KModel, KPipeline; import spacy; spacy.load('en_core_web_sm'); print('kokoro ok')"],
+        "search (LanceDB)": ["/opt/search/bin/python", "-c", "import lancedb, sentence_transformers; print('search ok')"],
         "vllm": ["/opt/vllm/bin/python", "-c", "import vllm; print('vllm', vllm.__version__)"],
         "bot (Pipecat)": ["python", "-c", "import talker_voice.bot, talker_voice.server; print('bot ok')"],
     }

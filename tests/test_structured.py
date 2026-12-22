@@ -1,63 +1,64 @@
 import json
 import random
 
-from talker_voice.structured import IncrementalSayParser
+from talker_voice.structured import IncrementalSayParser, reply_format
 
 
 def _stream(text: str, parser: IncrementalSayParser, sizes=(1, 2, 3, 5, 8)):
     rnd = random.Random(0)
-    said, route = "", None
+    said, action = "", None
     i = 0
     while i < len(text):
         n = rnd.choice(sizes)
         ev = parser.feed(text[i : i + n])
         i += n
         said += ev.say_delta
-        route = route or ev.route
-    return route, said
+        action = action or ev.action
+    return action, said
 
 
 def test_basic_streaming_any_chunking():
-    obj = {"route": "INSTANT", "say": "Sure thing. It is twenty five degrees today."}
+    obj = {"action": "CHAT", "tone": "warm", "say": "Sure thing. It is twenty five degrees today.", "query": ""}
     for sizes in [(1,), (2,), (7,), (1, 4, 9)]:
         p = IncrementalSayParser()
-        route, said = _stream(json.dumps(obj), p, sizes)
-        assert route == "INSTANT"
-        assert said == obj["say"]
+        action, said = _stream(json.dumps(obj), p, sizes)
+        assert (action, p.tone, said) == ("CHAT", "warm", obj["say"])
         assert p.say_done
+        assert p.finalize() == obj
 
 
 def test_escapes_and_unicode_split_across_tokens():
-    obj = {"route": "CLARIFY", "say": 'He said "hi"\nthen left é \\ ok'}
-    raw = json.dumps(obj)  # contains \" \n é \\
+    obj = {"action": "CHAT", "say": 'He said "hi"\nthen left é \\ ok'}
     p = IncrementalSayParser()
-    route, said = _stream(raw, p, (1,))
-    assert route == "CLARIFY"
+    _, said = _stream(json.dumps(obj), p, (1,))
     assert said == 'He said "hi" then left é \\ ok'
 
 
 def test_say_streams_before_json_closes():
     p = IncrementalSayParser()
-    ev = p.feed('{"route": "DELEGATE", "say": "Let me ch')
-    assert ev.route == "DELEGATE"
-    assert ev.say_delta == "Let me ch"
+    ev = p.feed('{"action": "SEARCH", "tone": "calm", "say": "Let me check')
+    assert ev.action == "SEARCH" and ev.tone == "calm"
+    assert ev.say_delta == "Let me check"
     assert not p.say_done
 
 
-def test_reset():
+def test_query_is_not_spoken():
     p = IncrementalSayParser()
-    p.feed('{"route":"INSTANT","say":"a"}')
-    p.reset()
-    ev = p.feed('{"route":"CLARIFY","say":"b"}')
-    assert ev.route == "CLARIFY" and ev.say_delta == "b"
+    _, said = _stream('{"action":"SEARCH","tone":"calm","say":"Checking.","query":"Who directed Jaws?"}', p)
+    assert said == "Checking."
 
 
-def test_tone_parsed_before_say():
+def test_cut_off_reply_is_not_acted_on():
     p = IncrementalSayParser()
-    ev = p.feed('{"route": "INSTANT", "tone": "cheerful", "say": "Hi')
-    assert ev.route == "INSTANT" and ev.tone == "cheerful" and ev.say_delta == "Hi"
+    p.feed('{"action": "SEARCH", "tone": "calm", "say": "Let me check.", "query": "Who dir')
+    assert p.finalize() is None
 
 
-def test_schema_order_route_tone_say():
-    from talker_voice.structured import TALKER_SCHEMA
-    assert list(TALKER_SCHEMA["properties"]) == ["route", "tone", "say"]
+def test_change_and_stop_only_exist_while_a_search_runs():
+    def props(ids):
+        return reply_format(ids)["json_schema"]["schema"]["properties"]
+
+    assert props([])["action"]["enum"] == ["CHAT", "SEARCH"]
+    assert "STOP" in props([4])["action"]["enum"] and "search" not in props([4])
+    assert props([4, 6])["search"]["enum"] == ["4", "6", "all", "none"]
+    assert list(props([4, 6])) == ["action", "search", "tone", "say", "query"]  # generation order

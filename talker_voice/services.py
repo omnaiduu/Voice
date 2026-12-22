@@ -24,12 +24,15 @@ from pipecat.frames.frames import (
     TranscriptionFrame,
     TTSAudioRawFrame,
 )
+from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.services.stt_service import SegmentedSTTService
 from pipecat.services.tts_service import TTSService
 from pipecat.utils.time import time_now_iso8601
 
 from .structured import IncrementalSayParser
+from .talker import Talker
 
 
 class ParakeetSTT(SegmentedSTTService):
@@ -122,18 +125,42 @@ class SidecarTTS(TTSService):
             await self._session.close()
 
 
+class TalkerLLM(OpenAILLMService):
+    """The talker model. For every reply it adds finished search results to the conversation, tells
+    the model which searches are running, and allows only the actions that make sense right now."""
+
+    def __init__(self, *, talker: Talker, **kwargs):
+        super().__init__(**kwargs)
+        self._talker = talker
+        self._format: dict | None = None
+
+    async def _process_context(self, context: LLMContext):
+        history = list(context.get_messages())
+        self._talker.add_results(history)
+        context.set_messages(history)
+        messages, self._format = self._talker.request(history)
+        await super()._process_context(LLMContext(messages))
+
+    def build_chat_completion_params(self, params_from_context) -> dict:
+        return super().build_chat_completion_params(params_from_context) | {"response_format": self._format}
+
+
 class SayExtractor(FrameProcessor):
     """Sits between the LLM and TTS.
 
     Consumes the talker's streamed JSON tokens and forwards ONLY the decoded
     `say` text (as LLMTextFrames) so TTS can start on the first sentence while
-    the JSON is still being generated. Reports the route to the UI.
+    the JSON is still being generated.
+
+    `on_done(reply, say, raw)` is called when a reply is complete. An interrupted
+    reply never gets there, so a half-made decision is never carried out: the
+    user's next words are answered with the whole conversation in view instead.
     """
 
-    def __init__(self, *, on_route=None, on_tone=None, on_first_say=None, on_done=None, **kwargs):
+    def __init__(self, *, on_action=None, on_tone=None, on_first_say=None, on_done=None, **kwargs):
         super().__init__(**kwargs)
         self._p = IncrementalSayParser()
-        self._on_route = on_route
+        self._on_action = on_action
         self._on_tone = on_tone
         self._on_first_say = on_first_say
         self._on_done = on_done
@@ -148,8 +175,8 @@ class SayExtractor(FrameProcessor):
             await self.push_frame(frame, direction)
         elif isinstance(frame, LLMTextFrame):
             ev = self._p.feed(frame.text)
-            if ev.route and self._on_route:
-                await self._on_route(ev.route)
+            if ev.action and self._on_action:
+                await self._on_action(ev.action)
             if ev.tone and self._on_tone:
                 await self._on_tone(ev.tone)
             if ev.say_delta:
@@ -159,11 +186,8 @@ class SayExtractor(FrameProcessor):
                         await self._on_first_say()
                 await self.push_frame(LLMTextFrame(ev.say_delta), direction)
         elif isinstance(frame, LLMFullResponseEndFrame):
-            route, say = self._p.finalize()
-            if not self._said_any and say:  # fallback if streaming parse failed
-                await self.push_frame(LLMTextFrame(say), direction)
-            if self._on_done:
-                await self._on_done(route, say, self._p.buf)
+            if self._p.buf and self._on_done:
+                await self._on_done(self._p.finalize(), self._p.say_text, self._p.buf)
             await self.push_frame(frame, direction)
         elif isinstance(frame, InterruptionFrame):
             self._p.reset()
@@ -352,5 +376,5 @@ class SoftInterruptOutput(FrameProcessor):
             self._task.cancel()
 
 
-__all__ = ["ParakeetSTT", "SidecarTTS", "KokoroTTS", "QwenOmniTTS", "qwen_instructions", "SayExtractor",
+__all__ = ["ParakeetSTT", "SidecarTTS", "KokoroTTS", "QwenOmniTTS", "qwen_instructions", "TalkerLLM", "SayExtractor",
            "SoftInterruptOutput", "logger"]

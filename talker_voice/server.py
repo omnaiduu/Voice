@@ -1,10 +1,10 @@
 """Web server + process supervisor for the single GPU container.
 
-- Starts the sidecars in the background: Parakeet (ASR), Kokoro (TTS), and one
-  vLLM server per enabled talker model. The page polls /api/status while they
+- Starts the sidecars in the background: Parakeet (ASR), Kokoro (TTS), Wikipedia
+  search (for the thinker), and one vLLM server per enabled talker model. The page polls /api/status while they
   load (a cold start takes a few minutes; warm restarts are instant).
 - Serves the UI, handles the WebRTC offer/answer, and runs one bot per call.
-- /api/chat runs a single text turn against a talker (used by the routing eval).
+- /api/chat runs a single text turn against a talker (used by eval/turn_eval.py).
 """
 
 from __future__ import annotations
@@ -30,21 +30,25 @@ from .config import (
     ENABLED_TALKERS,
     ENABLED_TTS,
     MAX_MODEL_LEN,
+    SEARCH_PORT,
     TALKERS,
+    THINKER,
     TTS_ENGINES,
     VOICES,
 )
-from .structured import RESPONSE_FORMAT, SYSTEM_PROMPT
+from .jobs import Search
+from .talker import build_request
 
 STATIC = Path(__file__).parent / "static"
 VENV_ASR = os.environ.get("VENV_ASR", "/opt/asr/bin/python")
 VENV_TTS = os.environ.get("VENV_TTS", "/opt/tts/bin/python")
+VENV_SEARCH = os.environ.get("VENV_SEARCH", "/opt/search/bin/python")
 VLLM_BIN = os.environ.get("VLLM_BIN", "/opt/vllm/bin/vllm")
 SIDECARS = Path(__file__).parent / "sidecars"
 ICE_SERVERS = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]
 
 STATUS: dict[str, str] = (
-    {"asr": "starting"} | {k: "starting" for k in ENABLED_TTS} | {k: "waiting" for k in ENABLED_TALKERS}
+    {"asr": "starting", "search": "starting"} | {k: "starting" for k in ENABLED_TTS} | {k: "waiting" for k in ENABLED_TALKERS}
 )
 TTS_SIDECARS = {
     "kokoro": (VENV_TTS, "tts_server.py", "TTS_PORT"),
@@ -147,6 +151,8 @@ def _boot():
         waits.append(threading.Thread(target=_wait_http, args=(f"http://127.0.0.1:{port}/health", eng, p)))
     asr = _spawn([VENV_ASR, str(SIDECARS / "asr_server.py")], {"ASR_PORT": str(ASR_PORT)})
     waits.append(threading.Thread(target=_wait_http, args=(f"http://127.0.0.1:{ASR_PORT}/health", "asr", asr)))
+    search = _spawn([VENV_SEARCH, str(SIDECARS / "search_server.py")], {"SEARCH_PORT": str(SEARCH_PORT)})
+    waits.append(threading.Thread(target=_wait_http, args=(f"http://127.0.0.1:{SEARCH_PORT}/health", "search", search)))
     for t in waits:
         t.start()
 
@@ -163,6 +169,7 @@ def _boot():
             "--gpu-memory-utilization", str(util),
             "--max-model-len", str(MAX_MODEL_LEN),
             "--max-num-seqs", "4",
+            "--scheduling-policy", "priority",  # the voice goes before background searches
             "--limit-mm-per-prompt", json.dumps({"image": 0, "audio": 0}),
         ]
         extra = os.environ.get("VLLM_EXTRA_ARGS", "").split()
@@ -207,6 +214,7 @@ async def status():
     return {
         "status": STATUS,
         "talkers": {k: TALKERS[k]["label"] for k in ENABLED_TALKERS},
+        "thinker": THINKER,
         "voices": VOICES,
         "default_voice": DEFAULT_VOICE,
         "tts_engines": {
@@ -224,7 +232,7 @@ def _resolve(talker: str, tts: str, voice: str | None) -> tuple[str, str]:
         raise HTTPException(400, f"unknown talker {talker}")
     if tts not in ENABLED_TTS:
         raise HTTPException(400, f"unknown tts {tts}")
-    for need in ("asr", tts, talker):
+    for need in ("asr", "search", tts, talker, THINKER):
         if STATUS.get(need) != "ready":
             raise HTTPException(503, f"{need} is {STATUS.get(need)}; wait for it to be ready")
     voices = TTS_ENGINES[tts]["voices"]
@@ -320,8 +328,8 @@ async def livekit_start(r: LiveKitStart):
 
 class ChatReq(BaseModel):
     talker: str
-    text: str
-    history: list[dict] = []
+    history: list[dict]  # {"role", "content"} messages, ending with what the user just said
+    running: list[str] = []  # questions being searched right now
 
 
 @app.post("/api/chat")
@@ -330,13 +338,14 @@ async def chat(r: ChatReq):
     if STATUS.get(r.talker) != "ready":
         raise HTTPException(503, f"{r.talker} is {STATUS.get(r.talker)}")
     cfg = TALKERS[r.talker]
+    messages, response_format = build_request(r.history, [Search(i, q) for i, q in enumerate(r.running, 1)])
     body = {
         "model": cfg["hf_id"],
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *r.history, {"role": "user", "content": r.text}],
+        "messages": messages,
         "temperature": 0.0,
         "max_tokens": 300,
         "stream": True,
-        "response_format": RESPONSE_FORMAT,
+        "response_format": response_format,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     t0 = time.perf_counter()

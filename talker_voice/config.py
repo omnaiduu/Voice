@@ -5,6 +5,7 @@ import os
 ASR_PORT = 8101
 TTS_PORT = 8102  # Kokoro
 QWEN_TTS_PORT = 8103
+SEARCH_PORT = 8104  # Wikipedia search for the thinker
 
 # Talker models served by vLLM (each in its own process/port on the same GPU).
 # gpu_gib = GPU memory budget for that vLLM server (weights + KV cache + overhead).
@@ -24,6 +25,13 @@ TALKERS: dict[str, dict] = {
         "port": 8202,
         "gpu_gib": float(os.environ.get("E4B_GPU_GIB", "19.5")),
     },
+    # Google's own 4-bit version: a much smaller download and memory need. The best model in the RAG tests.
+    "gemma-4-e4b-4bit": {
+        "hf_id": "google/gemma-4-E4B-it-qat-w4a16-ct",
+        "label": "Gemma 4 E4B 4-bit",
+        "port": 8203,
+        "gpu_gib": float(os.environ.get("E4B_4BIT_GPU_GIB", "11")),
+    },
 }
 
 # Which talkers to load, comma separated. Default: both (needs a 48 GB GPU).
@@ -31,6 +39,11 @@ TALKERS: dict[str, dict] = {
 ENABLED_TALKERS = [
     t.strip() for t in os.environ.get("TALKERS", "gemma-4-e2b,gemma-4-e4b").split(",") if t.strip()
 ]
+
+# The model that does the searching. By default the biggest talker we loaded, so nothing extra runs.
+THINKER = os.environ.get("THINKER") or next(
+    (t for t in ("gemma-4-e4b", "gemma-4-e4b-4bit") if t in ENABLED_TALKERS), ENABLED_TALKERS[0]
+)
 
 DEFAULT_VOICE = "af_heart"
 VOICES = {"af_heart": "Heart (female, US)", "am_michael": "Michael (male, US)"}
@@ -52,4 +65,4 @@ TTS_ENGINES: dict[str, dict] = {
 }
 ENABLED_TTS = [t.strip() for t in os.environ.get("TTS_ENGINES", "kokoro").split(",") if t.strip()]
 
-MAX_MODEL_LEN = 4096  # short voice turns; keeps KV cache small
+MAX_MODEL_LEN = 8192  # the thinker reads up to ten 140-word passages at once

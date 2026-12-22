@@ -49,8 +49,17 @@
   .msg.bot { background: var(--bot); align-self: flex-start; }
   .meta { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
-  .chip.route { border-color: var(--accent); color: var(--accent); }
+  .chip.action { border-color: var(--accent); color: var(--accent); }
   .chip.big { font-weight: 700; color: var(--text); }
+  .search { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; padding: 8px 10px; }
+  .search.done { border-left-color: var(--ok); }
+  .search.failed, .search.unsure { border-left-color: var(--warn); }
+  .search.cancelled { border-left-color: var(--line); opacity: .6; }
+  .search.cancelled .q { text-decoration: line-through; }
+  .search .q { font-weight: 600; }
+  .search .s, .search .src { font-size: 13px; color: var(--muted); }
+  .search .a { margin-top: 4px; font-size: 16px; font-weight: 600; }
+  .try { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
   th, td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--line); }
   th:first-child, td:first-child { text-align: left; }
@@ -62,7 +71,7 @@
 <body>
 <main>
   <h1>Talker Voice Lab</h1>
-  <p class="sub">Parakeet STT → Gemma 4 talker (JSON: route + tone + say) → sentence chunking → Kokoro or Qwen3-TTS. WebRTC via LiveKit Cloud (or direct P2P), one GPU.</p>
+  <p class="sub">A small model talks with you while a helper searches Wikipedia in the background. Change your mind mid-search, ask something else, or tell it to stop.</p>
 
   <div class="grid">
     <div>
@@ -100,6 +109,8 @@
 
     <div class="card">
       <div class="state"><div class="orb" id="orb"></div><span id="stateText">Not connected</span></div>
+      <p class="try">Try: “How many floors does the JR Gate Tower have?” Then, while it searches: “Actually, how many elevators?”
+        or “By the way, when was Little Richard born?” or “Never mind.”</p>
       <div id="log"></div>
     </div>
   </div>
@@ -149,7 +160,7 @@ function renderStatus(s) {
     fillVoices();
   }
   const t = $("talker").value;
-  const ready = s.status.asr === "ready" && s.status[$("tts").value] === "ready" && s.status[t] === "ready";
+  const ready = s.status.asr === "ready" && s.status.search === "ready" && s.status[s.thinker] === "ready" && s.status[$("tts").value] === "ready" && s.status[t] === "ready";
   if (!connected) {
     $("call").disabled = !ready;
     $("call").textContent = ready ? "Start talking" : "Waiting for models… (cold start takes a few minutes)";
@@ -176,16 +187,47 @@ function renderAvg() {
   }).join("");
 }
 
+// ---------- background searches: one card each, updated in place
+const cards = {};
+function onSearch(m) {
+  let c = cards[m.id];
+  if (!c) {
+    c = cards[m.id] = document.createElement("div");
+    c.innerHTML = '<div class="q"></div><div class="s"></div><div class="a"></div><div class="src"></div>';
+    c.querySelector(".q").textContent = m.question;
+    $("log").appendChild(c); $("log").scrollTop = 1e9;
+  }
+  const status = m.status === "done" && !m.found ? "unsure" : m.status;
+  c.className = "search " + status;
+  const line = c.querySelector(".s");
+  if (status === "running") line.textContent = m.replaces ? "Searching, instead of the last one…" : "Searching…";
+  if (status === "cancelled") line.textContent = "Stopped";
+  if (status === "failed") line.textContent = "Search failed";
+  if (status === "unsure") line.textContent = `No reliable answer found (${m.seconds} s)`;
+  if (status === "done") {
+    line.textContent = `Found in ${m.seconds} s`;
+    c.querySelector(".a").textContent = m.answer;
+    c.querySelector(".src").textContent = (m.quote ? `“${m.quote}” ` : "") + (m.source ? `Wikipedia: ${m.source}` : "");
+  }
+}
+function onSearchStep(m) {
+  const c = cards[m.id]; if (!c) return;
+  const step = m.of > 1 ? `Step ${m.n} of ${m.of}: ` : "";
+  const found = m.found === undefined ? "" : m.found ? ` ${m.found}` : " not found yet";
+  c.querySelector(".s").textContent = step + m.lookup + found;
+}
+
 // ---------- messages from the bot (WebRTC data channel)
 function onBotMessage(m) {
   lastActivity = Date.now();
   if (m.type === "state") setState(m.state);
-  else if (m.type === "ready") { setState("idle"); addMsg("bot", `Connected to ${m.talker}. Say hello!`); }
+  else if (m.type === "search") onSearch(m);
+  else if (m.type === "search_step") onSearchStep(m);
+  else if (m.type === "ready") { for (const k in cards) delete cards[k]; setState("idle"); addMsg("bot", `Connected to ${m.talker}. Say hello!`); }
   else if (m.type === "user") { const d = addMsg("user", m.text || "(nothing heard)"); chip(d, `STT ${m.asr_ms} ms`); }
-  else if (m.type === "route") { /* shown with the bot message */ }
   else if (m.type === "bot") {
     pendingBot = addMsg("bot", m.text || "");
-    if (m.route) chip(pendingBot, m.route, "route");
+    if (m.action) chip(pendingBot, m.action, "action");
     if (m.tone) chip(pendingBot, "tone: " + m.tone);
     const det = document.createElement("details"); det.innerHTML = "<summary>raw JSON</summary><pre></pre>";
     det.querySelector("pre").textContent = m.raw; pendingBot.appendChild(det);

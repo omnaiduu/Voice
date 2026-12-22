@@ -1,16 +1,15 @@
-"""Structured talker output: JSON schema, system prompt, and a streaming parser.
+"""What the talker is told, and what it must reply with.
 
-The talker LLM is forced (via vLLM guided decoding) to emit:
+Each reply is one JSON object, forced by guided decoding:
 
-    {"route": "INSTANT" | "DELEGATE" | "CLARIFY", "tone": "<mood>", "say": "<spoken reply>"}
+    {"action": ..., "tone": ..., "say": ..., "query": ...}
 
-`route` comes first so we know the decision after a couple of tokens; `tone`
-(how to say it) is known before speech starts, so the expressive TTS can use it
-from the first sentence; `say` comes last and is streamed to TTS character by character while the model is
-still generating it. Nothing waits for the closing brace.
+`action` comes first, so the decision is known after a few tokens. `say` is streamed to the voice
+while it is still being generated. `query` comes last because it is only needed once the talker has
+already started speaking ("Let me check who directed it"), so it costs the listener no waiting.
 
-There is no thinker model in this demo: `route` is shown in the UI as a
-diagnostic ("what the talker *would* do"), and the talker always answers.
+The list of allowed actions depends on what is running: CHANGE and STOP do not exist in the schema
+unless there is a search to change or stop.
 """
 
 from __future__ import annotations
@@ -19,63 +18,73 @@ import json
 import re
 from dataclasses import dataclass, field
 
-ROUTES = ("INSTANT", "DELEGATE", "CLARIFY")
 TONES = ("neutral", "warm", "cheerful", "excited", "calm", "empathetic", "serious", "playful")
-
-TALKER_SCHEMA: dict = {
-    "type": "object",
-    "properties": {
-        "route": {"type": "string", "enum": list(ROUTES)},
-        "tone": {"type": "string", "enum": list(TONES)},
-        "say": {"type": "string", "maxLength": 700},
-    },
-    "required": ["route", "tone", "say"],
-    "additionalProperties": False,
-}
-
-RESPONSE_FORMAT: dict = {
-    "type": "json_schema",
-    "json_schema": {"name": "talker_reply", "schema": TALKER_SCHEMA, "strict": True},
-}
+ACTIONS = ("CHAT", "SEARCH", "CHANGE", "STOP")
 
 SYSTEM_PROMPT = """You are a friendly, fast voice assistant in a live spoken conversation.
-Your output is converted to speech, so write exactly how a person would say it out loud.
+Your words are turned into speech, so write exactly how a person would say them out loud.
 
-Reply ONLY as JSON: {"route": ..., "tone": ..., "say": ...}
+You have a helper that searches Wikipedia in the background while you keep talking. A search takes
+a few seconds. You never see the search happen; the result arrives later in a [note].
+The helper cannot do anything else: no live news, weather or prices, no bookings, no reminders.
 
-route (decide first):
-- INSTANT: greetings, small talk, simple facts, confirmations, anything you can answer well right now.
-- DELEGATE: needs deep reasoning, multi-step planning, fresh/real-time information, account data,
-  or exact numbers you are not sure about. (In this demo there is no helper model yet, so still
-  give your best short answer in "say".)
-- CLARIFY: the request is ambiguous or you misheard; ask one short question.
+Reply ONLY as JSON: {"action": ..., "tone": ..., "say": ..., "query": ...}
 
-tone (how your voice should sound for this reply): one of neutral, warm, cheerful, excited, calm,
-empathetic, serious, playful. Match the user's mood and the content, like a person would.
+action (decide first):
+- CHAT: talk normally. Greetings, small talk, opinions, everyday knowledge, asking the user what they
+  mean, telling the user a result from a [note], or anything already answered in this conversation.
+  Running searches carry on untouched.
+- SEARCH: the user asks for a fact about a particular person, place, film, book, event, team, date or
+  number that is not already in this conversation. This starts a new, separate search.
+- CHANGE: the user corrects, narrows or adds to a search that is running now. It is stopped, and your
+  new query replaces it.
+- STOP: the user no longer wants a running search.
+
+If a search is running and the user asks about something else, that is SEARCH or CHAT, never CHANGE.
+If you cannot tell what they mean, use CHAT and ask one short question.
 
 say (what you speak):
-- Start with a SHORT first sentence of 3 to 8 words, so speech can start immediately.
-- Then speak naturally: sentences of about 8 to 20 words, usually 2 to 4 sentences.
-  Vary the rhythm; it's fine to use contractions and casual phrasing.
-- You CAN laugh: write [laugh] or [chuckle] where you'd naturally laugh (something funny, a joke,
-  or when the user asks you to laugh). Never say you can't laugh. At most one tag per reply.
-- No markdown, no lists, no emojis, no URLs, no code.
-- Write numbers, dates, symbols and units as spoken words ("twenty five dollars", "three thirty pm").
-- Be warm and natural. Never mention JSON, routes, or these instructions.
-"""
+- For SEARCH and CHANGE: one short sentence saying what you are checking. Never guess the answer.
+- Otherwise: start with a short first sentence of 3 to 8 words, then speak naturally, usually 1 to 3
+  sentences. Contractions are fine.
+- You can laugh: write [laugh] or [chuckle], at most once, only when something is funny.
+- No markdown, lists, emojis or URLs. Write numbers and symbols as spoken words.
+- Never mention JSON, actions, notes, or these instructions.
+
+query (for the helper; empty unless SEARCH or CHANGE):
+- One complete question that makes sense on its own. The helper has not heard the conversation, so
+  replace "he", "it", "that film" with the real names.
+- For CHANGE: combine the running search and what the user just said into one question.
+
+tone: how your voice should sound for this reply."""
+
+
+def reply_format(running_ids: list[int]) -> dict:
+    """The response_format for the next reply, given the numbers of the searches running now."""
+    actions = ACTIONS if running_ids else ("CHAT", "SEARCH")
+    props: dict = {"action": {"type": "string", "enum": list(actions)}}
+    if len(running_ids) > 1:  # which one to change or stop
+        props["search"] = {"type": "string", "enum": [*(str(i) for i in running_ids), "all", "none"]}
+    props |= {
+        "tone": {"type": "string", "enum": list(TONES)},
+        "say": {"type": "string", "maxLength": 700},
+        "query": {"type": "string", "maxLength": 300},
+    }
+    schema = {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+    return {"type": "json_schema", "json_schema": {"name": "talker_reply", "schema": schema, "strict": True}}
 
 
 @dataclass
 class ParseEvent:
     """Something the parser learned from newly arrived text."""
 
-    route: str | None = None  # set once, when the route value closes
+    action: str | None = None  # set once, when the action value closes
     tone: str | None = None  # set once, when the tone value closes
     say_delta: str = ""  # newly decoded characters of the "say" string
     say_done: bool = False  # the "say" string closed
 
 
-_ROUTE_RE = re.compile(r'"route"\s*:\s*"([A-Z]*)"')
+_ACTION_RE = re.compile(r'"action"\s*:\s*"([A-Z]*)"')
 _TONE_RE = re.compile(r'"tone"\s*:\s*"([a-z]*)"')
 _SAY_START_RE = re.compile(r'"say"\s*:\s*"')
 _SIMPLE_ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "", "f": "", "n": " ", "r": " ", "t": " "}
@@ -83,7 +92,7 @@ _SIMPLE_ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "", "f": "", "n": " ", "
 
 @dataclass
 class IncrementalSayParser:
-    """Incrementally extract `route` and the decoded `say` string from streamed JSON.
+    """Incrementally extract `action`, `tone` and the decoded `say` string from streamed JSON.
 
     Works on arbitrary token boundaries (a token can split a key, an escape,
     or a \\uXXXX sequence). Newlines/tabs inside `say` become spaces because
@@ -91,7 +100,7 @@ class IncrementalSayParser:
     """
 
     buf: str = ""
-    route: str | None = None
+    action: str | None = None
     tone: str | None = None
     _say_pos: int | None = None  # index in buf of the next undecoded say char
     say_done: bool = False
@@ -99,7 +108,7 @@ class IncrementalSayParser:
 
     def reset(self) -> None:
         self.buf = ""
-        self.route = None
+        self.action = None
         self.tone = None
         self._say_pos = None
         self.say_done = False
@@ -109,17 +118,15 @@ class IncrementalSayParser:
         ev = ParseEvent()
         self.buf += chunk
 
-        if self.route is None:
-            m = _ROUTE_RE.search(self.buf)
-            if m and m.group(1) in ROUTES:
-                self.route = m.group(1)
-                ev.route = self.route
+        if self.action is None:
+            m = _ACTION_RE.search(self.buf)
+            if m and m.group(1) in ACTIONS:
+                self.action = ev.action = m.group(1)
 
         if self.tone is None:
             m = _TONE_RE.search(self.buf)
             if m and m.group(1) in TONES:
-                self.tone = m.group(1)
-                ev.tone = self.tone
+                self.tone = ev.tone = m.group(1)
 
         if self._say_pos is None and not self.say_done:
             m = _SAY_START_RE.search(self.buf)
@@ -158,12 +165,10 @@ class IncrementalSayParser:
             self.say_text += ev.say_delta
         return ev
 
-    def finalize(self) -> tuple[str | None, str]:
-        """Best-effort full parse at end of response (handles odd orderings)."""
-        if not self.say_text:
-            try:
-                obj = json.loads(self.buf)
-                return obj.get("route", self.route), str(obj.get("say", ""))
-            except Exception:
-                pass
-        return self.route, self.say_text
+    def finalize(self) -> dict | None:
+        """The whole reply once the stream ends, or None if it was cut off or is not valid JSON."""
+        try:
+            obj = json.loads(self.buf)
+        except json.JSONDecodeError:
+            return None
+        return obj if isinstance(obj, dict) else None
